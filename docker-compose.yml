@@ -1,0 +1,143 @@
+# =====================================================================
+# Full benchmark stack for: Comparative Study of Caching Strategies on
+# Laravel REST API for Healthcare Information Systems.
+#
+# Two app-serving modes share ONE image (docker/app/Dockerfile, PHP 8.3):
+#   - FPM baseline:   nginx (host :8000) -> app (php-fpm)  [drivers: redis/memcached/file]
+#   - Octane mode:    octane (host :8001, Swoole)          [driver: octane in-memory + others]
+#
+# On-demand services (k6, analyzer) live behind compose profiles so
+# `docker compose up` only starts the long-running infra.
+# =====================================================================
+
+services:
+  # ---------- Laravel app (php-fpm baseline) ----------
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: cache-bench-app:php8.3
+    container_name: cb_app
+    working_dir: /var/www/html
+    volumes:
+      - ./app:/var/www/html
+    environment:
+      CACHE_DRIVER: ${CACHE_DRIVER:-redis}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      memcached:
+        condition: service_started
+    command: php-fpm
+    networks: [benchnet]
+
+  # ---------- Nginx (serves the php-fpm baseline) ----------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: cb_nginx
+    ports:
+      - "${APP_HOST_PORT:-8000}:80"
+    volumes:
+      - ./app:/var/www/html
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks: [benchnet]
+
+  # ---------- Laravel Octane (Swoole) app server ----------
+  octane:
+    image: cache-bench-app:php8.3
+    container_name: cb_octane
+    working_dir: /var/www/html
+    volumes:
+      - ./app:/var/www/html
+    environment:
+      CACHE_DRIVER: ${CACHE_DRIVER:-octane}
+    ports:
+      - "8001:8001"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      memcached:
+        condition: service_started
+    command: >
+      php artisan octane:start --server=swoole
+      --host=0.0.0.0 --port=8001 --workers=4 --task-workers=4
+    profiles: ["octane"]
+    networks: [benchnet]
+
+  # ---------- MySQL 8.0 ----------
+  mysql:
+    image: mysql:8.0
+    container_name: cb_mysql
+    command: --default-authentication-plugin=mysql_native_password
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-simrs_bench}
+      MYSQL_USER: ${MYSQL_USER:-bench}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-benchpass}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+    # Host port 3307 — native Windows mysqld already holds 3306.
+    ports:
+      - "${MYSQL_HOST_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-rootpass}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [benchnet]
+
+  # ---------- Redis 7 ----------
+  redis:
+    image: redis:7-alpine
+    container_name: cb_redis
+    command: redis-server --save "" --appendonly no --maxmemory 1gb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    networks: [benchnet]
+
+  # ---------- Memcached 1.6 ----------
+  memcached:
+    image: memcached:1.6-alpine
+    container_name: cb_memcached
+    command: ["-m", "1024"]   # 1 GB cap, comparable to redis maxmemory
+    ports:
+      - "11211:11211"
+    networks: [benchnet]
+
+  # ---------- k6 load tester (on-demand) ----------
+  k6:
+    image: grafana/k6:latest
+    container_name: cb_k6
+    volumes:
+      - ./workload:/scripts
+      - ./results:/results
+    profiles: ["tools"]
+    networks: [benchnet]
+
+  # ---------- Python analyzer (on-demand) ----------
+  analyzer:
+    build:
+      context: .
+      dockerfile: docker/analyzer/Dockerfile
+    image: cache-bench-analyzer:py3.11
+    container_name: cb_analyzer
+    working_dir: /work
+    volumes:
+      - ./analysis:/work/analysis
+      - ./results:/work/results
+      - ./figures:/work/figures
+    profiles: ["tools"]
+    networks: [benchnet]
+
+volumes:
+  mysql_data:
+
+networks:
+  benchnet:
+    driver: bridge

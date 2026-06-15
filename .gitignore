@@ -1,0 +1,51 @@
+# ===== Project-level env (contains passwords) — keep only .env.example =====
+/.env
+
+# ===== Laravel (app/) =====
+/app/vendor/
+/app/node_modules/
+/app/.env
+/app/.env.backup
+/app/.phpunit.result.cache
+/app/storage/*.key
+/app/storage/framework/cache/data/*
+/app/storage/framework/sessions/*
+/app/storage/framework/views/*
+/app/storage/logs/*
+/app/bootstrap/cache/*
+/app/public/storage
+/app/public/hot
+!/app/storage/framework/cache/data/.gitignore
+!/app/storage/framework/sessions/.gitignore
+!/app/storage/framework/views/.gitignore
+
+# ===== Python (analysis/) =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# ===== Docker / runtime =====
+*.log
+docker-data/
+
+# ===== OS / editor =====
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# ===== Results: keep JSON/CSV (needed for reproducibility) but ignore scratch =====
+/results/tmp/
+/results/*.partial
+
+# ===== Paper build artifacts (regenerable) =====
+/paper/manuscript_final.docx
+/paper/manuscript_final.pdf
+/paper/figures_attachment.pdf
+/paper/cover_letter.docx
+
+# Keep placeholders
+!.gitkeep
